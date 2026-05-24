@@ -3,11 +3,44 @@ import { getAudioStream } from "@/app/lib/bili";
 
 export const dynamic = "force-dynamic";
 
+const AUDIO_PROXY_HEADERS = {
+  Referer: "https://www.bilibili.com/",
+  Origin: "https://www.bilibili.com",
+  "User-Agent":
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+};
+
 function pickHeader(
   source: Headers,
   name: string
 ): string | null {
   return source.get(name);
+}
+
+async function fetchUpstreamAudio(urls: string[], range: string | null) {
+  let lastError: string | null = null;
+
+  for (const url of urls) {
+    try {
+      const headers = new Headers(AUDIO_PROXY_HEADERS);
+      if (range) headers.set("Range", range);
+
+      const upstream = await fetch(url, {
+        headers,
+        cache: "no-store",
+      });
+
+      if (upstream.ok || upstream.status === 206) {
+        return upstream;
+      }
+
+      lastError = `upstream audio request failed: ${upstream.status}`;
+    } catch (err) {
+      lastError = String(err);
+    }
+  }
+
+  throw new Error(lastError ?? "no upstream audio source available");
 }
 
 export async function GET(req: NextRequest) {
@@ -19,22 +52,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const stream = await getAudioStream(bvid);
-    const upstream = await fetch(stream.audioUrl, {
-      headers: {
-        Range: req.headers.get("range") ?? "",
-        Referer: "https://www.bilibili.com/",
-        Origin: "https://www.bilibili.com",
-        "User-Agent":
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-      },
-    });
-
-    if (!upstream.ok && upstream.status !== 206) {
-      return Response.json(
-        { error: `upstream audio request failed: ${upstream.status}` },
-        { status: 502 }
-      );
-    }
+    const upstream = await fetchUpstreamAudio(
+      [stream.audioUrl, ...stream.backupUrls],
+      req.headers.get("range")
+    );
 
     const headers = new Headers();
     const contentType =

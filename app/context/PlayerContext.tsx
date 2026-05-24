@@ -1,6 +1,6 @@
 "use client";
 
-import type { Track, PlayerState } from "@/app/lib/types";
+import type { PlaybackMode, Track, PlayerState } from "@/app/lib/types";
 import { useAudioPlayer } from "@/app/hooks/useAudioPlayer";
 import {
   createContext,
@@ -13,28 +13,112 @@ import {
   type ReactNode,
 } from "react";
 
+const PLAYER_STORAGE_KEY = "aura-player-playback-state";
+
+type PersistedPlayerState = {
+  playlist: Track[];
+  currentTrackId: string | null;
+  playbackMode: PlaybackMode;
+  volume: number;
+};
+
+function getInitialPlayerState(): PersistedPlayerState {
+  if (typeof window === "undefined") {
+    return {
+      playlist: [],
+      currentTrackId: null,
+      playbackMode: "loop-all",
+      volume: 0.8,
+    };
+  }
+
+  try {
+    const raw = window.localStorage.getItem(PLAYER_STORAGE_KEY);
+    if (!raw) {
+      return {
+        playlist: [],
+        currentTrackId: null,
+        playbackMode: "loop-all",
+        volume: 0.8,
+      };
+    }
+
+    const parsed = JSON.parse(raw) as Partial<PersistedPlayerState>;
+    const playlist = Array.isArray(parsed.playlist) ? parsed.playlist : [];
+    const playbackMode =
+      parsed.playbackMode === "repeat-one" || parsed.playbackMode === "shuffle"
+        ? parsed.playbackMode
+        : "loop-all";
+    const volume =
+      typeof parsed.volume === "number" && Number.isFinite(parsed.volume)
+        ? Math.max(0, Math.min(1, parsed.volume))
+        : 0.8;
+    const currentTrackId =
+      typeof parsed.currentTrackId === "string" ? parsed.currentTrackId : null;
+
+    return { playlist, currentTrackId, playbackMode, volume };
+  } catch {
+    return {
+      playlist: [],
+      currentTrackId: null,
+      playbackMode: "loop-all",
+      volume: 0.8,
+    };
+  }
+}
+
+function getNextShuffleIndex(current: number, size: number) {
+  if (size <= 1) return current >= 0 ? current : 0;
+  let next = current;
+  while (next === current) {
+    next = Math.floor(Math.random() * size);
+  }
+  return next;
+}
+
+function cyclePlaybackMode(mode: PlaybackMode): PlaybackMode {
+  if (mode === "loop-all") return "repeat-one";
+  if (mode === "repeat-one") return "shuffle";
+  return "loop-all";
+}
+
 type PlayerCtx = {
   state: PlayerState;
   playTrack: (track: Track, playlist?: Track[]) => void;
   addTracks: (tracks: Track[]) => void;
   removeTrack: (trackId: string) => void;
+  moveTrack: (fromTrackId: string, toTrackId: string) => void;
+  clearQueue: () => void;
   next: () => void;
   prev: () => void;
   togglePlay: () => void | Promise<void>;
   seek: (n: number) => void;
   setVolume: (n: number) => void;
   stop: () => void;
+  cycleMode: () => void;
+  dismissError: () => void;
   audioRef: React.RefObject<HTMLAudioElement | null>;
 };
 
 const PlayerContext = createContext<PlayerCtx | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const [playlist, setPlaylist] = useState<Track[]>([]);
-  const [index, setIndex] = useState(-1);
+  const initialState = getInitialPlayerState();
+  const [playlist, setPlaylist] = useState<Track[]>(initialState.playlist);
+  const [index, setIndex] = useState(() => {
+    if (!initialState.playlist.length || !initialState.currentTrackId) return -1;
+    return initialState.playlist.findIndex(
+      (track) => track.id === initialState.currentTrackId
+    );
+  });
+  const [playbackMode, setPlaybackMode] = useState<PlaybackMode>(
+    initialState.playbackMode
+  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const playlistRef = useRef<Track[]>([]);
   const indexRef = useRef(-1);
+  const playbackModeRef = useRef<PlaybackMode>(playbackMode);
   const playTrackInternalRef = useRef<(track: Track) => void>(() => {});
 
   useEffect(() => {
@@ -45,14 +129,48 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     indexRef.current = index;
   }, [index]);
 
+  useEffect(() => {
+    playbackModeRef.current = playbackMode;
+  }, [playbackMode]);
+
   const handleEnded = useCallback(() => {
     const pl = playlistRef.current;
     if (!pl.length) return;
-    const ni = (indexRef.current + 1) % pl.length;
-    const t = pl[ni];
-    setIndex(ni);
-    indexRef.current = ni;
-    if (t) playTrackInternalRef.current(t);
+    const currentIndex = indexRef.current;
+    const mode = playbackModeRef.current;
+
+    if (mode === "repeat-one") {
+      const currentTrack = pl[currentIndex];
+      if (currentTrack) {
+        playTrackInternalRef.current(currentTrack);
+      }
+      return;
+    }
+
+    let nextIndex = currentIndex;
+    if (mode === "shuffle") {
+      nextIndex = getNextShuffleIndex(currentIndex, pl.length);
+    } else {
+      if (currentIndex >= pl.length - 1) {
+        nextIndex = 0;
+      } else {
+        nextIndex = currentIndex + 1;
+      }
+    }
+
+    const nextTrack = pl[nextIndex];
+    setIndex(nextIndex);
+    indexRef.current = nextIndex;
+    if (nextTrack) playTrackInternalRef.current(nextTrack);
+  }, []);
+
+  const handleAudioError = useCallback(() => {
+    const currentTrack = playlistRef.current[indexRef.current] ?? null;
+    if (!currentTrack) {
+      setErrorMessage("AUDIO_STREAM_FAILED");
+      return;
+    }
+    setErrorMessage(`STREAM_FAILED · ${currentTrack.title}`);
   }, []);
 
   const {
@@ -66,7 +184,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setVolume,
     playTrack,
     pause,
-  } = useAudioPlayer({ onEnded: handleEnded });
+  } = useAudioPlayer({
+    initialVolume: initialState.volume,
+    onEnded: handleEnded,
+    onError: handleAudioError,
+  });
 
   useEffect(() => {
     playTrackInternalRef.current = playTrack;
@@ -89,6 +211,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const cur = playlistRef.current;
       const first = cur[0];
       if (first) {
+        setErrorMessage(null);
         setIndex(0);
         indexRef.current = 0;
         playTrack(first);
@@ -112,13 +235,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           if (next.length === 0) {
             setIndex(-1);
             indexRef.current = -1;
+            setErrorMessage(null);
             pause();
           } else {
             const newIdx = Math.min(rmIdx, next.length - 1);
             setIndex(newIdx);
             indexRef.current = newIdx;
             const t = next[newIdx];
-            if (t) playTrack(t);
+            if (t) {
+              setErrorMessage(null);
+              playTrack(t);
+            }
           }
         } else if (rmIdx < curIdx) {
           // removed a track before current — shift index back
@@ -134,8 +261,38 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [playTrack, pause]
   );
 
+  const moveTrack = useCallback(
+    (fromTrackId: string, toTrackId: string) => {
+      if (fromTrackId === toTrackId) return;
+
+      setPlaylist((prev) => {
+        const fromIndex = prev.findIndex((track) => track.id === fromTrackId);
+        const toIndex = prev.findIndex((track) => track.id === toTrackId);
+        if (fromIndex < 0 || toIndex < 0) return prev;
+
+        const next = [...prev];
+        const [moved] = next.splice(fromIndex, 1);
+        next.splice(toIndex, 0, moved!);
+        playlistRef.current = next;
+
+        const currentTrackId = prev[indexRef.current]?.id ?? null;
+        if (currentTrackId) {
+          const nextCurrentIndex = next.findIndex(
+            (track) => track.id === currentTrackId
+          );
+          setIndex(nextCurrentIndex);
+          indexRef.current = nextCurrentIndex;
+        }
+
+        return next;
+      });
+    },
+    []
+  );
+
   const playTrackWrapped = useCallback(
     (track: Track, pl?: Track[]) => {
+      setErrorMessage(null);
       if (pl?.length) {
         const nextPl = [...pl];
         const i = Math.max(nextPl.findIndex((t) => t.id === track.id), 0);
@@ -168,12 +325,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const i = indexRef.current;
     const pl = playlistRef.current;
     if (!pl.length) return;
-    const ni = Math.min(pl.length - 1, Math.max(i + 1, 0));
-    if (ni === i && i >= 0) return;
+    const ni =
+      playbackModeRef.current === "shuffle"
+        ? getNextShuffleIndex(i, pl.length)
+        : i < 0
+          ? 0
+          : (i + 1) % pl.length;
+    if (ni === i && i >= 0 && pl.length === 1) return;
     setIndex(ni);
     indexRef.current = ni;
     const t = pl[ni];
-    if (t) playTrack(t);
+    if (t) {
+      setErrorMessage(null);
+      playTrack(t);
+    }
   }, [playTrack]);
 
   const prev = useCallback(() => {
@@ -184,26 +349,75 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setIndex(ni);
     indexRef.current = ni;
     const t = pl[ni];
-    if (t) playTrack(t);
+    if (t) {
+      setErrorMessage(null);
+      playTrack(t);
+    }
   }, [playTrack]);
 
   const togglePlayWrapped = useCallback(() => {
-    if (indexRef.current < 0 || !playlistRef.current[indexRef.current]) {
-      const first = playlistRef.current[0];
-      if (first) {
-        setIndex(0);
-        indexRef.current = 0;
-        playTrack(first);
+    const selectedTrack =
+      indexRef.current >= 0 ? playlistRef.current[indexRef.current] : null;
+    if (selectedTrack) {
+      const hasSource = Boolean(audioRef.current?.currentSrc);
+      if (!hasSource) {
+        setErrorMessage(null);
+        playTrack(selectedTrack);
         return;
       }
     }
+
+    if (indexRef.current < 0 || !selectedTrack) {
+      const first = playlistRef.current[0];
+      if (!first) return;
+      setErrorMessage(null);
+      setIndex(0);
+      indexRef.current = 0;
+      playTrack(first);
+      return;
+    }
     return toggle();
-  }, [toggle, playTrack]);
+  }, [toggle, playTrack, audioRef]);
 
   const stop = useCallback(() => {
     pause();
     seek(0);
   }, [pause, seek]);
+
+  const clearQueue = useCallback(() => {
+    pause();
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute("src");
+      audioRef.current.load();
+    }
+    setPlaylist([]);
+    playlistRef.current = [];
+    setIndex(-1);
+    indexRef.current = -1;
+    setErrorMessage(null);
+  }, [audioRef, pause]);
+
+  const cycleModeWrapped = useCallback(() => {
+    setPlaybackMode((prev) => cyclePlaybackMode(prev));
+  }, []);
+
+  const dismissError = useCallback(() => {
+    setErrorMessage(null);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(
+      PLAYER_STORAGE_KEY,
+      JSON.stringify({
+        playlist,
+        currentTrackId: current?.id ?? null,
+        playbackMode,
+        volume,
+      } satisfies PersistedPlayerState)
+    );
+  }, [playlist, current?.id, playbackMode, volume]);
 
   const state: PlayerState = useMemo(
     () => ({
@@ -214,8 +428,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       progress,
       duration,
       volume,
+      playbackMode,
+      errorMessage,
     }),
-    [current, playlist, index, playing, progress, duration, volume]
+    [
+      current,
+      playlist,
+      index,
+      playing,
+      progress,
+      duration,
+      volume,
+      playbackMode,
+      errorMessage,
+    ]
   );
 
   const ctx: PlayerCtx = useMemo(
@@ -224,15 +450,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playTrack: playTrackWrapped,
       addTracks,
       removeTrack,
+      moveTrack,
+      clearQueue,
       next,
       prev,
       togglePlay: togglePlayWrapped,
       seek,
       setVolume,
       stop,
+      cycleMode: cycleModeWrapped,
+      dismissError,
       audioRef,
     }),
-    [state, playTrackWrapped, addTracks, removeTrack, next, prev, togglePlayWrapped, seek, setVolume, stop, audioRef]
+    [
+      state,
+      playTrackWrapped,
+      addTracks,
+      removeTrack,
+      moveTrack,
+      clearQueue,
+      next,
+      prev,
+      togglePlayWrapped,
+      seek,
+      setVolume,
+      stop,
+      cycleModeWrapped,
+      dismissError,
+      audioRef,
+    ]
   );
 
   return (

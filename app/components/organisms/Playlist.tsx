@@ -52,11 +52,13 @@ function useDurationMap(tracks: Track[]) {
 }
 
 export function Playlist() {
-  const { state, playTrack, removeTrack } = usePlayer();
+  const { state, playTrack, removeTrack, moveTrack, clearQueue } = usePlayer();
   const [filter, setFilter] = useState("");
+  const [draggedId, setDraggedId] = useState<string | null>(null);
 
   const allTracks = state.playlist;
   const durMap = useDurationMap(allTracks);
+  const canReorder = filter.trim().length === 0;
 
   const q = filter.trim().toLowerCase();
   const rows = useMemo(() => {
@@ -94,6 +96,27 @@ export function Playlist() {
           >
             [{rows.length}/{allTracks.length}]
           </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className="text-[10px] uppercase tracking-[0.14em] opacity-55"
+            style={{ fontFamily: "var(--font-headline)" }}
+          >
+            {canReorder ? "DRAG_SORT" : "FILTER_LOCK"}
+          </span>
+          <button
+            type="button"
+            onClick={clearQueue}
+            disabled={allTracks.length === 0}
+            className="rounded-sm border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] transition-opacity disabled:opacity-40"
+            style={{
+              fontFamily: "var(--font-headline)",
+              borderColor: "var(--color-outline-variant)",
+              color: "var(--color-outline)",
+            }}
+          >
+            CLEAR
+          </button>
         </div>
       </div>
 
@@ -145,6 +168,12 @@ export function Playlist() {
                   #
                 </th>
                 <th
+                  className="w-10 px-2 py-2 text-[11px] font-semibold uppercase tracking-[0.14em]"
+                  style={{ fontFamily: "var(--font-headline)", color: "var(--color-outline)" }}
+                >
+                  ≡
+                </th>
+                <th
                   className="px-2 py-2 text-[11px] font-semibold uppercase tracking-[0.14em]"
                   style={{ fontFamily: "var(--font-headline)", color: "var(--color-outline)" }}
                 >
@@ -166,6 +195,19 @@ export function Playlist() {
                     key={t.id}
                     role="button"
                     tabIndex={0}
+                    draggable={canReorder}
+                    onDragStart={() => setDraggedId(t.id)}
+                    onDragEnd={() => setDraggedId(null)}
+                    onDragOver={(e) => {
+                      if (!canReorder || !draggedId || draggedId === t.id) return;
+                      e.preventDefault();
+                    }}
+                    onDrop={(e) => {
+                      if (!canReorder || !draggedId || draggedId === t.id) return;
+                      e.preventDefault();
+                      moveTrack(draggedId, t.id);
+                      setDraggedId(null);
+                    }}
                     onClick={() => onRowClick(t)}
                     onKeyDown={(e) => {
                       if (e.key !== "Enter" && e.key !== " ") return;
@@ -177,10 +219,14 @@ export function Playlist() {
                       borderLeftWidth: "3px",
                       borderLeftStyle: "solid",
                       borderLeftColor: active ? "var(--color-primary)" : "transparent",
+                      opacity: draggedId === t.id ? 0.55 : 1,
                     }}
                   >
                     <td className="w-10 shrink-0 px-2 py-2.5 tabular-nums text-[color:var(--color-outline)]">
                       {idx + 1}
+                    </td>
+                    <td className="w-10 shrink-0 px-2 py-2.5 text-[color:var(--color-outline)]">
+                      <span className="inline-block cursor-grab select-none text-xs">{canReorder ? "⋮⋮" : "—"}</span>
                     </td>
                     <td className="max-w-0 truncate px-2 py-2.5">{t.title}</td>
                     <td className="w-20 shrink-0 px-2 py-2.5 text-right tabular-nums opacity-82">

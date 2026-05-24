@@ -1,3 +1,5 @@
+export type PlaybackMode = "loop-all" | "repeat-one" | "shuffle";
+
 export interface Track {
   id: string;
   title: string;
@@ -26,6 +28,8 @@ export interface PlayerState {
   progress: number;
   duration: number;
   volume: number;
+  playbackMode: PlaybackMode;
+  errorMessage: string | null;
 }
 
 export interface AgentState {

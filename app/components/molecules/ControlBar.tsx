@@ -1,11 +1,15 @@
 "use client";
 
+import type { PlaybackMode } from "@/app/lib/types";
+
 type Props = {
   playing: boolean;
+  playbackMode: PlaybackMode;
   onPrev: () => void;
   onToggle: () => void | Promise<void>;
   onNext: () => void;
   onStop: () => void;
+  onCycleMode: () => void;
 };
 
 const btn =
@@ -29,10 +33,24 @@ function Tooltip({ label }: { label: string }) {
   );
 }
 
-export function ControlBar({ playing, onPrev, onToggle, onNext, onStop }: Props) {
+const modeLabel: Record<PlaybackMode, string> = {
+  "loop-all": "ALL",
+  "repeat-one": "ONE",
+  shuffle: "RND",
+};
+
+export function ControlBar({
+  playing,
+  playbackMode,
+  onPrev,
+  onToggle,
+  onNext,
+  onStop,
+  onCycleMode,
+}: Props) {
   return (
     <div
-      className="flex items-center gap-2"
+      className="flex flex-wrap items-center gap-2"
       style={{ borderColor: "var(--color-outline-variant)", color: "var(--color-outline)" }}
     >
       <button type="button" aria-label="上一首" onClick={onPrev} className={btn}>
@@ -67,6 +85,16 @@ export function ControlBar({ playing, onPrev, onToggle, onNext, onStop }: Props)
           <rect x="6" y="6" width="12" height="12" rx="1" stroke="none" />
         </svg>
         <Tooltip label="STOP" />
+      </button>
+
+      <button type="button" aria-label="切换播放模式" onClick={onCycleMode} className={btn}>
+        <span
+          className="text-[10px] font-semibold uppercase tracking-[0.18em]"
+          style={{ fontFamily: "var(--font-headline)" }}
+        >
+          {modeLabel[playbackMode]}
+        </span>
+        <Tooltip label="MODE" />
       </button>
     </div>
   );

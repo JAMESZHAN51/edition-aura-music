@@ -3,17 +3,25 @@
 import type { Track } from "@/app/lib/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export function useAudioPlayer(options?: { onEnded?: () => void }) {
+export function useAudioPlayer(options?: {
+  initialVolume?: number;
+  onEnded?: () => void;
+  onError?: () => void;
+}) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const onEndedRef = useRef(options?.onEnded);
+  const onErrorRef = useRef(options?.onError);
   useEffect(() => {
     onEndedRef.current = options?.onEnded;
   }, [options?.onEnded]);
+  useEffect(() => {
+    onErrorRef.current = options?.onError;
+  }, [options?.onError]);
 
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolumeState] = useState(0.8);
+  const [volume, setVolumeState] = useState(options?.initialVolume ?? 0.8);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -28,6 +36,10 @@ export function useAudioPlayer(options?: { onEnded?: () => void }) {
       setPlaying(false);
       onEndedRef.current?.();
     };
+    const syncError = () => {
+      setPlaying(false);
+      onErrorRef.current?.();
+    };
     const syncVol = () =>
       setVolumeState(Number.isFinite(el.volume) ? el.volume : 1);
 
@@ -38,9 +50,15 @@ export function useAudioPlayer(options?: { onEnded?: () => void }) {
     el.addEventListener("playing", syncPlayFlags);
     el.addEventListener("pause", syncPauseFlags);
     el.addEventListener("ended", syncEnded);
+    el.addEventListener("error", syncError);
     el.addEventListener("volumechange", syncVol);
 
-    setVolumeState(el.volume);
+    const nextVolume = Math.max(
+      0,
+      Math.min(1, options?.initialVolume ?? el.volume)
+    );
+    el.volume = nextVolume;
+    setVolumeState(nextVolume);
     syncDuration();
     syncProgress();
 
@@ -52,9 +70,10 @@ export function useAudioPlayer(options?: { onEnded?: () => void }) {
       el.removeEventListener("playing", syncPlayFlags);
       el.removeEventListener("pause", syncPauseFlags);
       el.removeEventListener("ended", syncEnded);
+      el.removeEventListener("error", syncError);
       el.removeEventListener("volumechange", syncVol);
     };
-  }, []);
+  }, [options?.initialVolume]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;

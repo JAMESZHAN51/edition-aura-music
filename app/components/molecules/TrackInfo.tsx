@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Track } from "@/app/lib/types";
+import type { PlaybackMode, Track } from "@/app/lib/types";
 import { DanmakuToggle, SpectrumBars } from "@/app/components/atoms";
 
 const MARQUEE_KF =
@@ -12,9 +12,16 @@ const MQ_SPEED = 40;
 type Props = {
   track: Track | null;
   playing: boolean;
+  playbackMode: PlaybackMode;
 };
 
-export function TrackInfo({ track, playing }: Props) {
+const MODE_LABEL: Record<PlaybackMode, string> = {
+  "loop-all": "LOOP_ALL",
+  "repeat-one": "REPEAT_ONE",
+  shuffle: "SHUFFLE",
+};
+
+export function TrackInfo({ track, playing, playbackMode }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
   const [textWidth, setTextWidth] = useState(0);
@@ -100,6 +107,16 @@ export function TrackInfo({ track, playing }: Props) {
           }}
         >
           PLAYING
+        </span>
+        <span
+          className="w-fit rounded-sm border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em]"
+          style={{
+            fontFamily: "var(--font-headline)",
+            borderColor: "var(--color-outline-variant)",
+            color: "var(--color-outline)",
+          }}
+        >
+          {MODE_LABEL[playbackMode]}
         </span>
         <SpectrumBars active={playing} muted={!hasTrack} />
         <DanmakuToggle />
